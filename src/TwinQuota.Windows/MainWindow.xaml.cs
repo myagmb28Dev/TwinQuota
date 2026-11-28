@@ -43,10 +43,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private readonly DispatcherTimer _windowDetectionTimer;
     private readonly DispatcherTimer _sizeSaveTimer;
     private readonly DispatcherTimer _sidebarCloseTimer;
+    private readonly DispatcherTimer _activeModelDebounceTimer;
     private readonly WindowSizeStore _windowSizeStore = new();
+    private FileSystemWatcher? _activeModelWatcher;
     private MiniWindow? _miniWindow;
     private HwndSource? _windowSource;
     private bool _refreshing;
+    private bool _refreshQueued;
     private bool _hasAntigravityWindow;
     private bool _savedShowOnlyWhenAntigravityWindowIsOpen;
     private bool _pendingShowOnlyWhenAntigravityWindowIsOpen;
@@ -116,6 +119,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             _sizeSaveTimer.Stop();
             SaveWindowSize();
         };
+        _activeModelDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        _activeModelDebounceTimer.Tick += async (_, _) =>
+        {
+            _activeModelDebounceTimer.Stop();
+            await RefreshAsync(queueIfBusy: true);
+        };
+        StartActiveModelWatcher();
 
         SizeChanged += (_, _) =>
         {
@@ -152,6 +162,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         _refreshTimer.Stop();
         _windowDetectionTimer.Stop();
+        _activeModelDebounceTimer.Stop();
+        _activeModelWatcher?.Dispose();
+        _activeModelWatcher = null;
         _miniWindow?.Close();
         _miniWindow = null;
         _windowSource?.RemoveHook(WindowMessageHook);
@@ -295,10 +308,15 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
     public event EventHandler<string>? StatusTextChanged;
 
-    public async Task RefreshAsync()
+    public async Task RefreshAsync(bool queueIfBusy = false)
     {
         if (_refreshing)
         {
+            if (queueIfBusy)
+            {
+                _refreshQueued = true;
+            }
+
             return;
         }
 
@@ -317,7 +335,52 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         finally
         {
             _refreshing = false;
+            if (_refreshQueued)
+            {
+                _refreshQueued = false;
+                _ = RefreshAsync();
+            }
         }
+    }
+
+    private void StartActiveModelWatcher()
+    {
+        try
+        {
+            var directory = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "TwinQuota");
+            Directory.CreateDirectory(directory);
+
+            var watcher = new FileSystemWatcher(directory, "active-model.json")
+            {
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.CreationTime,
+                IncludeSubdirectories = false,
+                EnableRaisingEvents = true
+            };
+
+            watcher.Changed += (_, e) => OnActiveModelFileChanged(e.Name);
+            watcher.Created += (_, e) => OnActiveModelFileChanged(e.Name);
+            watcher.Renamed += (_, e) => OnActiveModelFileChanged(e.Name);
+            _activeModelWatcher = watcher;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+        }
+    }
+
+    private void OnActiveModelFileChanged(string? fileName)
+    {
+        if (!string.Equals(fileName, "active-model.json", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(() =>
+        {
+            _activeModelDebounceTimer.Stop();
+            _activeModelDebounceTimer.Start();
+        });
     }
 
     public void SaveWindowSize()
