@@ -44,6 +44,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private readonly DispatcherTimer _sizeSaveTimer;
     private readonly DispatcherTimer _sidebarCloseTimer;
     private readonly DispatcherTimer _activeModelDebounceTimer;
+    private readonly DispatcherTimer _followUpRefreshTimer;
     private readonly WindowSizeStore _windowSizeStore = new();
     private FileSystemWatcher? _activeModelWatcher;
     private MiniWindow? _miniWindow;
@@ -98,7 +99,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             DispatcherPriority.Background);
         LocationChanged += (_, _) => RepositionSidebars();
 
-        _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+        _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
         _refreshTimer.Tick += async (_, _) => await RefreshAsync();
         _refreshTimer.Start();
         _windowDetectionTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
@@ -119,10 +120,18 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             _sizeSaveTimer.Stop();
             SaveWindowSize();
         };
-        _activeModelDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        _followUpRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+        _followUpRefreshTimer.Tick += async (_, _) =>
+        {
+            _followUpRefreshTimer.Stop();
+            await RefreshAsync(queueIfBusy: true);
+        };
+        _activeModelDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
         _activeModelDebounceTimer.Tick += async (_, _) =>
         {
             _activeModelDebounceTimer.Stop();
+            _followUpRefreshTimer.Stop();
+            _followUpRefreshTimer.Start();
             await RefreshAsync(queueIfBusy: true);
         };
         StartActiveModelWatcher();
@@ -163,6 +172,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _refreshTimer.Stop();
         _windowDetectionTimer.Stop();
         _activeModelDebounceTimer.Stop();
+        _followUpRefreshTimer.Stop();
         _activeModelWatcher?.Dispose();
         _activeModelWatcher = null;
         _miniWindow?.Close();
@@ -352,9 +362,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 "TwinQuota");
             Directory.CreateDirectory(directory);
 
-            var watcher = new FileSystemWatcher(directory, "active-model.json")
+            var watcher = new FileSystemWatcher(directory, "active-model.json*")
             {
-                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.CreationTime,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.CreationTime | NotifyFilters.Size,
                 IncludeSubdirectories = false,
                 EnableRaisingEvents = true
             };
@@ -362,6 +372,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             watcher.Changed += (_, e) => OnActiveModelFileChanged(e.Name);
             watcher.Created += (_, e) => OnActiveModelFileChanged(e.Name);
             watcher.Renamed += (_, e) => OnActiveModelFileChanged(e.Name);
+            watcher.Error += (_, _) => OnActiveModelFileChanged("active-model.json");
             _activeModelWatcher = watcher;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
@@ -551,8 +562,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         else
         {
             mini.SetLoadingState(QuotaDisplayFormatter.FormatMiniModelName(_activeModelName));
-            _ = RefreshAsync();
         }
+
+        _ = RefreshAsync(queueIfBusy: true);
 
         mini.Show();
         mini.Activate();
@@ -577,10 +589,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             _refreshTimer.Start();
         }
 
-        if (_lastSnapshot is null)
-        {
-            _ = RefreshAsync();
-        }
+        _ = RefreshAsync(queueIfBusy: true);
     }
 
     private void MiniModeButton_Click(object sender, RoutedEventArgs e) => SwitchToMiniMode();
@@ -772,7 +781,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             SwitchToMiniMode();
             _refreshTimer.Start();
-            _ = RefreshAsync();
             return;
         }
 
@@ -787,7 +795,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
 
         _refreshTimer.Start();
-        _ = RefreshAsync();
+        _ = RefreshAsync(queueIfBusy: true);
     }
 
     private void HideIfFocusMovedOutsideAntigravity() =>
@@ -825,6 +833,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
         SaveWindowSize();
         _refreshTimer.Stop();
+        _followUpRefreshTimer.Stop();
         ResetPendingSettings();
         SidebarPopup.IsOpen = false;
         SidebarSensorPopup.IsOpen = false;

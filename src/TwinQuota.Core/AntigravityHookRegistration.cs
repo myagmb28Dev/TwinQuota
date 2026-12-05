@@ -33,15 +33,9 @@ public sealed class AntigravityHookRegistration
 
         var hook = new JsonObject
         {
-            ["PreInvocation"] = new JsonArray
-            {
-                new JsonObject
-                {
-                    ["type"] = "command",
-                    ["command"] = executablePath,
-                    ["timeout"] = 5
-                }
-            }
+            ["PreInvocation"] = CreateHandlerArray(executablePath),
+            ["PostInvocation"] = CreateHandlerArray(executablePath),
+            ["Stop"] = CreateHandlerArray(executablePath)
         };
 
         if (JsonNode.DeepEquals(root[HookName], hook))
@@ -52,6 +46,16 @@ public sealed class AntigravityHookRegistration
         root[HookName] = hook;
         WriteRoot(root);
     }
+
+    private static JsonArray CreateHandlerArray(string executablePath) =>
+    [
+        new JsonObject
+        {
+            ["type"] = "command",
+            ["command"] = executablePath,
+            ["timeout"] = 5
+        }
+    ];
 
     public void Remove()
     {

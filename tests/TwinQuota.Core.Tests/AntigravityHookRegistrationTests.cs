@@ -30,6 +30,12 @@ public sealed class AntigravityHookRegistrationTests
             Assert.Equal(
                 @"C:\TwinQuota\TwinQuota.Hook.exe",
                 registered[AntigravityHookRegistration.HookName]!["PreInvocation"]![0]!["command"]!.GetValue<string>());
+            Assert.Equal(
+                @"C:\TwinQuota\TwinQuota.Hook.exe",
+                registered[AntigravityHookRegistration.HookName]!["PostInvocation"]![0]!["command"]!.GetValue<string>());
+            Assert.Equal(
+                @"C:\TwinQuota\TwinQuota.Hook.exe",
+                registered[AntigravityHookRegistration.HookName]!["Stop"]![0]!["command"]!.GetValue<string>());
 
             registration.Remove();
 
