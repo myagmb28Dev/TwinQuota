@@ -54,7 +54,7 @@ public sealed class TwinQuotaMonitor
                     PromoteEndpoint(cachedEndpoints, cachedResult.SucceededEndpoint!),
                     cachedProducts,
                     refreshTimestamp: false);
-                await _cache.SaveAsync(cachedResult.Snapshot, cancellationToken).ConfigureAwait(false);
+                await TrySaveCacheAsync(cachedResult.Snapshot, cancellationToken).ConfigureAwait(false);
                 return cachedResult.Snapshot;
             }
 
@@ -74,7 +74,7 @@ public sealed class TwinQuotaMonitor
                 PromoteEndpoint(endpoints, discoveredResult.SucceededEndpoint!),
                 products,
                 refreshTimestamp: true);
-            await _cache.SaveAsync(discoveredResult.Snapshot, cancellationToken).ConfigureAwait(false);
+            await TrySaveCacheAsync(discoveredResult.Snapshot, cancellationToken).ConfigureAwait(false);
             return discoveredResult.Snapshot;
         }
 
@@ -277,6 +277,17 @@ public sealed class TwinQuotaMonitor
         AntigravitySurface.VsCode => "Antigravity for VS Code",
         _ => "Antigravity"
     };
+
+    private async Task TrySaveCacheAsync(TwinQuotaSnapshot snapshot, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _cache.SaveAsync(snapshot, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
 
     private async Task<ContextWindowUsage?> TryGetCurrentContextUsageAsync(
         LanguageServerEndpoint endpoint,

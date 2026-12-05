@@ -336,11 +336,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             var snapshot = await _monitor.RefreshAsync();
             ApplySnapshot(snapshot);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or HttpRequestException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or HttpRequestException or TaskCanceledException)
         {
-            ActiveModelName = "Unable to refresh";
-            StatusTextChanged?.Invoke(this, "TwinQuota · Unable to refresh");
-            _miniWindow?.SetErrorState("Unable to refresh");
+            if (_lastSnapshot is null)
+            {
+                ActiveModelName = "Unable to refresh";
+                StatusTextChanged?.Invoke(this, "TwinQuota · Unable to refresh");
+                _miniWindow?.SetErrorState("Unable to refresh");
+            }
         }
         finally
         {

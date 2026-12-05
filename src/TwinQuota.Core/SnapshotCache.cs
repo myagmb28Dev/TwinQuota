@@ -27,13 +27,40 @@ public sealed class SnapshotCache
             Directory.CreateDirectory(directory);
         }
 
-        var temporaryPath = _path + ".tmp";
-        await using (var stream = new FileStream(temporaryPath, FileMode.Create, FileAccess.Write, FileShare.None))
+        var temporaryPath = $"{_path}.{Guid.NewGuid():N}.tmp";
+        try
         {
-            await JsonSerializer.SerializeAsync(stream, snapshot, Options, cancellationToken).ConfigureAwait(false);
-        }
+            await using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                await JsonSerializer.SerializeAsync(stream, snapshot, Options, cancellationToken).ConfigureAwait(false);
+            }
 
-        File.Move(temporaryPath, _path, true);
+            for (var attempt = 1; attempt <= 3; attempt++)
+            {
+                try
+                {
+                    File.Move(temporaryPath, _path, true);
+                    return;
+                }
+                catch (Exception exception) when (attempt < 3 && exception is IOException or UnauthorizedAccessException)
+                {
+                    await Task.Delay(30, cancellationToken).ConfigureAwait(false);
+                }
+            }
+        }
+        finally
+        {
+            if (File.Exists(temporaryPath))
+            {
+                try
+                {
+                    File.Delete(temporaryPath);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+        }
     }
 
     public async Task<TwinQuotaSnapshot?> LoadAsync(CancellationToken cancellationToken)
@@ -45,15 +72,11 @@ public sealed class SnapshotCache
 
         try
         {
-            await using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            await using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             return await JsonSerializer.DeserializeAsync<TwinQuotaSnapshot>(stream, Options, cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (JsonException)
-        {
-            return null;
-        }
-        catch (IOException)
+        catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
         {
             return null;
         }

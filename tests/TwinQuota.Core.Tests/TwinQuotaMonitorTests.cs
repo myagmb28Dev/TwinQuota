@@ -135,6 +135,39 @@ public sealed class TwinQuotaMonitorTests
         }
     }
 
+    [Fact]
+    public async Task ReturnsLiveSnapshotEvenWhenCacheSaveFails()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "TwinQuotaTests", Guid.NewGuid().ToString("N"));
+        var blockedCachePath = Path.Combine(directory, "snapshot.json");
+        Directory.CreateDirectory(blockedCachePath);
+        try
+        {
+            var discovery = new LanguageServerEndpointDiscovery(
+                roamingAppData: directory,
+                userProfile: directory,
+                processReader: _ => Task.FromResult(
+                    "[{\"ProcessId\":100,\"CommandLine\":\"agy.exe --hub --hub-port=54321 --csrf_token secret-1 --app_data_dir antigravity\"}]"));
+            var rpcClient = new AntigravityRpcClient(new HttpClient(new StubHandler(request =>
+                CreateRpcResponse(request.RequestUri!.AbsolutePath))));
+            var monitor = new TwinQuotaMonitor(
+                discovery,
+                new AntigravityInstallationDetector(directory, directory, directory),
+                rpcClient,
+                cache: new SnapshotCache(blockedCachePath),
+                activeModelStore: new ActiveModelObservationStore(Path.Combine(directory, "active-model.json")));
+
+            var snapshot = await monitor.RefreshAsync();
+
+            Assert.True(snapshot.IsLive);
+            Assert.Equal("gemini-4-neon-medium", snapshot.ActiveModelId);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
     private static HttpResponseMessage CreateRpcResponse(string path) =>
         new(HttpStatusCode.OK)
         {

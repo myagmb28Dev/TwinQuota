@@ -58,20 +58,30 @@ public sealed class ActiveModelObservationStore
             return null;
         }
 
-        try
+        for (var attempt = 1; attempt <= 3; attempt++)
         {
-            await using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            return await JsonSerializer.DeserializeAsync<ActiveModelObservation>(stream, Options, cancellationToken)
-                .ConfigureAwait(false);
+            try
+            {
+                await using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                return await JsonSerializer.DeserializeAsync<ActiveModelObservation>(stream, Options, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                if (attempt == 3)
+                {
+                    return null;
+                }
+
+                await Task.Delay(25, cancellationToken).ConfigureAwait(false);
+            }
         }
-        catch (JsonException)
-        {
-            return null;
-        }
-        catch (IOException)
-        {
-            return null;
-        }
+
+        return null;
     }
 
     public static ActiveModelObservation? ParseHookPayload(string json, DateTimeOffset observedAt)
