@@ -30,6 +30,14 @@ Antigravity for VS Code is enough for live quota and model discovery.
 - At least one Antigravity product for live data. Antigravity CLI is **not**
   required.
 
+## Quick install (Windows)
+
+Install or update to the latest GitHub Release in one PowerShell command:
+
+```powershell
+irm https://raw.githubusercontent.com/myagmb28Dev/TwinQuota/main/scripts/install-remote.ps1 | iex
+```
+
 ## Build and run
 
 ```powershell
