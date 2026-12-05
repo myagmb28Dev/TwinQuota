@@ -37,7 +37,13 @@ public sealed partial class LanguageServerEndpointDiscovery
         }
 
         var processes = ParseProcessList(processJson);
-        var daemonEndpoints = ReadDaemonEndpointsByPid();
+        if (processes.Count == 0)
+        {
+            return [];
+        }
+
+        var targetPids = processes.Select(process => process.ProcessId).ToHashSet();
+        var daemonEndpoints = ReadDaemonEndpointsByPid(targetPids);
         var endpoints = new List<LanguageServerEndpoint>();
         foreach (var process in processes)
         {
@@ -197,9 +203,14 @@ public sealed partial class LanguageServerEndpointDiscovery
         return AntigravitySurface.Desktop2;
     }
 
-    private Dictionary<int, (int HttpPort, string CsrfToken)> ReadDaemonEndpointsByPid()
+    private Dictionary<int, (int HttpPort, string CsrfToken)> ReadDaemonEndpointsByPid(IReadOnlySet<int> targetPids)
     {
         var result = new Dictionary<int, (int HttpPort, string CsrfToken)>();
+        if (targetPids.Count == 0)
+        {
+            return result;
+        }
+
         var daemonDir = Path.Combine(_userProfile, ".gemini", "antigravity", "daemon");
         if (!Directory.Exists(daemonDir))
         {
@@ -229,6 +240,7 @@ public sealed partial class LanguageServerEndpointDiscovery
                     || !root.TryGetProperty("pid", out var pidElement)
                     || !pidElement.TryGetInt32(out var pid)
                     || pid <= 0
+                    || !targetPids.Contains(pid)
                     || !root.TryGetProperty("httpPort", out var portElement)
                     || !portElement.TryGetInt32(out var httpPort)
                     || httpPort is <= 0 or > 65535
@@ -239,6 +251,10 @@ public sealed partial class LanguageServerEndpointDiscovery
                 }
 
                 result.TryAdd(pid, (httpPort, csrfToken));
+                if (result.Count == targetPids.Count)
+                {
+                    break;
+                }
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
             {
