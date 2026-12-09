@@ -79,10 +79,7 @@ public partial class App : System.Windows.Application
             }
             else
             {
-                _mainWindow.Show();
-                _mainWindow.WindowState = WindowState.Normal;
-                _mainWindow.Activate();
-                _ = _mainWindow.RefreshAsync(queueIfBusy: true);
+                _mainWindow.SwitchToNormalMode();
             }
         });
 
