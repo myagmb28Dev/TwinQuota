@@ -26,6 +26,11 @@ namespace TwinQuota.Windows;
 public partial class MainWindow : Window, INotifyPropertyChanged
 {
     private const int WmNcHitTest = 0x0084;
+    private const int WmHotKey = 0x0312;
+    private const int ToggleVisibilityHotKeyId = 0x5451;
+    private const uint ModAlt = 0x0001;
+    private const uint ModNoRepeat = 0x4000;
+    private const uint VkP = 0x50;
     private const int HtLeft = 10;
     private const int HtRight = 11;
     private const int HtTop = 12;
@@ -49,6 +54,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private FileSystemWatcher? _activeModelWatcher;
     private MiniWindow? _miniWindow;
     private HwndSource? _windowSource;
+    private bool _hotKeyRegistered;
+    private bool _manuallyHidden;
     private bool _refreshing;
     private bool _refreshQueued;
     private bool _hasAntigravityWindow;
@@ -157,14 +164,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             }
         };
 
+        EnsureWindowHookAndHotKey();
         _ = RefreshAsync();
     }
 
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
-        _windowSource = PresentationSource.FromVisual(this) as HwndSource;
-        _windowSource?.AddHook(WindowMessageHook);
+        EnsureWindowHookAndHotKey();
     }
 
     protected override void OnClosed(EventArgs e)
@@ -177,9 +184,30 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _activeModelWatcher = null;
         _miniWindow?.Close();
         _miniWindow = null;
+        if (_hotKeyRegistered && _windowSource is { Handle: var handle } && handle != IntPtr.Zero)
+        {
+            UnregisterHotKey(handle, ToggleVisibilityHotKeyId);
+            _hotKeyRegistered = false;
+        }
+
         _windowSource?.RemoveHook(WindowMessageHook);
         _windowSource = null;
         base.OnClosed(e);
+    }
+
+    private void EnsureWindowHookAndHotKey()
+    {
+        var handle = new WindowInteropHelper(this).EnsureHandle();
+        if (_windowSource is null && handle != IntPtr.Zero)
+        {
+            _windowSource = HwndSource.FromHwnd(handle);
+            _windowSource?.AddHook(WindowMessageHook);
+        }
+
+        if (!_hotKeyRegistered && handle != IntPtr.Zero)
+        {
+            _hotKeyRegistered = RegisterHotKey(handle, ToggleVisibilityHotKeyId, ModAlt | ModNoRepeat, VkP);
+        }
     }
 
     public ObservableCollection<QuotaRow> Quotas { get; } = [];
@@ -547,6 +575,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     public void SwitchToMiniMode()
     {
+        _manuallyHidden = false;
         StartInMiniMode = true;
         SaveWindowSize();
         ResetPendingSettings();
@@ -576,6 +605,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     public void SwitchToNormalMode()
     {
+        _manuallyHidden = false;
         StartInMiniMode = false;
         _miniWindow?.Hide();
         Show();
@@ -593,6 +623,27 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
 
         _ = RefreshAsync(queueIfBusy: true);
+    }
+
+    public void ToggleVisibility()
+    {
+        var isMiniVisible = _miniWindow is { IsVisible: true };
+        var isNormalVisible = IsVisible && WindowState != WindowState.Minimized;
+        if (isMiniVisible || isNormalVisible)
+        {
+            _manuallyHidden = true;
+            HideForFocusLoss();
+            return;
+        }
+
+        _manuallyHidden = false;
+        if (StartInMiniMode)
+        {
+            SwitchToMiniMode();
+            return;
+        }
+
+        SwitchToNormalMode();
     }
 
     private void MiniModeButton_Click(object sender, RoutedEventArgs e) => SwitchToMiniMode();
@@ -738,7 +789,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             OnPropertyChanged(nameof(AntigravityWindowStatusBrush));
         }
 
-        if (!_savedShowOnlyWhenAntigravityWindowIsOpen)
+        if (!_savedShowOnlyWhenAntigravityWindowIsOpen || _manuallyHidden)
         {
             return;
         }
@@ -806,7 +857,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void HideIfFocusMovedOutsideAntigravity(bool isAntigravityForeground)
     {
-        if (!_savedShowOnlyWhenAntigravityWindowIsOpen)
+        if (!_savedShowOnlyWhenAntigravityWindowIsOpen || _manuallyHidden)
         {
             return;
         }
@@ -859,6 +910,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         IntPtr longParameter,
         ref bool handled)
     {
+        if (message == WmHotKey && wordParameter.ToInt32() == ToggleVisibilityHotKeyId)
+        {
+            handled = true;
+            ToggleVisibility();
+            return IntPtr.Zero;
+        }
+
         if (message == WmNcCalcSize)
         {
             handled = true;
@@ -1083,6 +1141,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     [DllImport("user32.dll", ExactSpelling = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetWindowRect(IntPtr windowHandle, out NativeRect rectangle);
+
+    [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RegisterHotKey(IntPtr windowHandle, int id, uint modifiers, uint virtualKey);
+
+    [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnregisterHotKey(IntPtr windowHandle, int id);
     #pragma warning restore SYSLIB1054
 
     private const int WmNcCalcSize = 0x0083;
